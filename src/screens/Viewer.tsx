@@ -1,15 +1,24 @@
-import { useMemo, useState } from 'preact/hooks';
-import type { Patient, Series } from '../dicom/group';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { KIND_TEXT } from '../dicom/group';
-import { buildVolume } from '../dicom/volume';
+import type { DicomImage } from '../dicom/types';
+import { loadShot, type PatientMeta, type ShotData, type ShotMeta } from '../storage/shelf';
 import { GrayCanvas } from '../ui/GrayCanvas';
+import { ConfirmDelete } from '../ui/Confirm';
 import { adjustWindow, windowGray, xrayValues } from '../view/gray';
-import { fmtDate } from './Patients';
+import { fmtDate, size } from './Patients';
 import { CtViewer, type CtTab } from './Ct';
 
-export function ViewerScreen(props: { patient: Patient; series: Series; onBack: () => void }) {
-  const s = props.series;
+export function ViewerScreen(props: { patient: PatientMeta; shot: ShotMeta; onBack: () => void; onDelete: () => Promise<void> }) {
+  const s = props.shot;
   const [tab, setTab] = useState<CtTab>('slices');
+  const [data, setData] = useState<ShotData | null | 'missing'>(null);
+  const [ask, setAsk] = useState(false);
+  useEffect(() => {
+    setData(null);
+    let live = true;
+    loadShot(s.id).then((d) => live && setData(d ?? 'missing'), () => live && setData('missing'));
+    return () => { live = false; };
+  }, [s.id]);
   const ct = s.kind === 'ct';
   return (
     <div class={'screen' + (ct ? ' with-tabs' : '')}>
@@ -17,7 +26,15 @@ export function ViewerScreen(props: { patient: Patient; series: Series; onBack: 
         <button class="back" onClick={props.onBack}>‹</button>
         <div class="who"><b>{props.patient.name}</b><span>{KIND_TEXT[s.kind]} · {fmtDate(s.studyDate)}</span></div>
       </div>
-      {ct ? <CtSeries series={s} tab={tab} /> : <Xray series={s} />}
+      {data === null && <div class="view loading">Открываю снимок…</div>}
+      {data === 'missing' && <div class="warnbox">Снимок не найден на телефоне. Откройте архив ещё раз.</div>}
+      {data && data !== 'missing' && (data.kind === 'ct' ? <CtViewer vol={data.volume} tab={tab} /> : <Xray image={data.image} />)}
+      <button class="btn del" onClick={() => setAsk(true)}>Удалить снимок</button>
+      {ask && (
+        <ConfirmDelete title="Удалить снимок?" onYes={props.onDelete} onNo={() => setAsk(false)}>
+          {KIND_TEXT[s.kind]} от {fmtDate(s.studyDate) || 'неизвестной даты'}, {size(s.bytes)}. Вернуть можно, только открыв архив заново.
+        </ConfirmDelete>
+      )}
       {ct && (
         <nav class="tabs">
           {([['slices', '▦', 'Срезы'], ['3d', '◆', '3D'], ['pano', '◠', 'Панорама']] as const).map(([k, i, t]) => (
@@ -29,13 +46,7 @@ export function ViewerScreen(props: { patient: Patient; series: Series; onBack: 
   );
 }
 
-function CtSeries({ series, tab }: { series: Series; tab: CtTab }) {
-  const vol = useMemo(() => buildVolume(series), [series]);
-  return <CtViewer vol={vol} tab={tab} />;
-}
-
-function Xray({ series }: { series: Series }) {
-  const img = series.images[0]!;
+function Xray({ image: img }: { image: DicomImage }) {
   const x = useMemo(() => xrayValues(img), [img]);
   const [b, setB] = useState(0), [c, setC] = useState(0);
   const rgba = useMemo(() => { const [lo, hi] = adjustWindow(x.lo, x.hi, b, c); return windowGray(x.values, lo, hi, img.monochrome1); }, [x, b, c]);

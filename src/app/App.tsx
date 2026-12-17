@@ -1,36 +1,42 @@
-import { useState } from 'preact/hooks';
-import type { Patient, Series } from '../dicom/group';
+import { useEffect, useState } from 'preact/hooks';
 import { openFiles, type OpenProgress, type OpenResult } from '../dicom/open';
+import { deletePatient, deleteShot, loadCatalog, saveOpened, type PatientMeta } from '../storage/shelf';
 import { FolderScreen, PatientsScreen } from '../screens/Patients';
 import { ViewerScreen } from '../screens/Viewer';
 
-/** Добавляет открытых пациентов к уже открытым: тот же пациент — та же папка, та же серия — заменяется. */
-export function mergePatients(old: Patient[], add: Patient[]): Patient[] {
-  const out = old.map((p) => ({ ...p, series: [...p.series] }));
-  for (const p of add) {
-    const have = out.find((o) => o.key === p.key);
-    if (!have) { out.push(p); continue; }
-    for (const s of p.series) {
-      const i = have.series.findIndex((o) => o.uid === s.uid);
-      if (i >= 0) have.series[i] = s; else have.series.push(s);
-    }
-    have.series.sort((a, b) => b.studyDate.localeCompare(a.studyDate));
-  }
-  return out;
-}
+/** Что сейчас делается: читаем архив, затем сохраняем снимки по одному. */
+export type Busy = { phase: 'read'; p: OpenProgress } | { phase: 'save'; done: number; total: number };
+
+/** Итог последнего открытия — без самих снимков, чтобы они не держались в памяти. */
+export interface LastOpen { found: number; failed: OpenResult['failed'] }
 
 export function App() {
-  const [patients, setPatients] = useState<Patient[]>([]);
-  const [busy, setBusy] = useState<OpenProgress | null>(null);
-  const [last, setLast] = useState<OpenResult | null>(null);
-  const [nav, setNav] = useState<{ patient?: string; series?: string }>({});
+  const [patients, setPatients] = useState<PatientMeta[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [busy, setBusy] = useState<Busy | null>(null);
+  const [last, setLast] = useState<LastOpen | null>(null);
+  const [saveError, setSaveError] = useState(false);
+  const [nav, setNav] = useState<{ patient?: string; shot?: string }>({});
+
+  useEffect(() => {
+    loadCatalog().then(setPatients, (e) => { console.error(e); setLoadError(true); setPatients([]); });
+  }, []);
 
   const open = async (files: { name: string; blob: Blob }[]) => {
-    setBusy({ bytesRead: 0, totalBytes: files.reduce((n, f) => n + f.blob.size, 0), images: 0 });
+    setSaveError(false);
+    setBusy({ phase: 'read', p: { bytesRead: 0, totalBytes: files.reduce((n, f) => n + f.blob.size, 0), images: 0 } });
     try {
-      const r = await openFiles(files, setBusy);
-      setPatients((old) => mergePatients(old, r.patients));
-      setLast(r);
+      const r = await openFiles(files, (p) => setBusy({ phase: 'read', p }));
+      const total = r.patients.reduce((n, p) => n + p.series.length, 0);
+      setLast({ found: total, failed: r.failed });
+      if (total) {
+        setBusy({ phase: 'save', done: 0, total });
+        await saveOpened(r.patients, (cat, done) => { setPatients(cat); setBusy({ phase: 'save', done, total }); });
+      }
+    } catch (e) {
+      console.error(e);
+      setSaveError(true);
+      loadCatalog().then(setPatients, () => {});
     } finally {
       setBusy(null);
     }
@@ -42,9 +48,44 @@ export function App() {
       }
     : undefined;
 
+  if (!patients) return <div class="screen"><div class="hint">Открываю…</div></div>;
   const patient = patients.find((p) => p.key === nav.patient);
-  const series: Series | undefined = patient?.series.find((s) => s.uid === nav.series);
-  if (patient && series) return <ViewerScreen patient={patient} series={series} onBack={() => setNav({ patient: patient.key })} />;
-  if (patient) return <FolderScreen patient={patient} onBack={() => setNav({})} onPick={(s) => setNav({ patient: patient.key, series: s.uid })} />;
-  return <PatientsScreen patients={patients} busy={busy} last={last} onOpen={open} onDemo={demo} onPick={(p) => setNav({ patient: p.key })} />;
+  const shot = patient?.shots.find((s) => s.id === nav.shot);
+  if (patient && shot)
+    return (
+      <ViewerScreen
+        patient={patient}
+        shot={shot}
+        onBack={() => setNav({ patient: patient.key })}
+        onDelete={async () => {
+          const cat = await deleteShot(shot.id);
+          setPatients(cat);
+          setNav(cat.some((p) => p.key === patient.key) ? { patient: patient.key } : {});
+        }}
+      />
+    );
+  if (patient)
+    return (
+      <FolderScreen
+        patient={patient}
+        onBack={() => setNav({})}
+        onPick={(s) => setNav({ patient: patient.key, shot: s.id })}
+        onDelete={async () => { setPatients(await deletePatient(patient.key)); setNav({}); }}
+      />
+    );
+  return (
+    <PatientsScreen
+      patients={patients}
+      busy={busy}
+      last={last}
+      error={
+        loadError ? 'Не удалось прочитать сохранённые снимки. Закройте приложение и откройте снова.'
+        : saveError ? 'Не все снимки сохранились: на телефоне может не хватать места. Удалите ненужные снимки и откройте архив ещё раз.'
+        : ''
+      }
+      onOpen={open}
+      onDemo={demo}
+      onPick={(p) => setNav({ patient: p.key })}
+    />
+  );
 }
