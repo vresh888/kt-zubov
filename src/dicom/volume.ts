@@ -1,0 +1,77 @@
+import type { Series } from './group';
+import type { DicomImage } from './types';
+
+/** Объём КТ: значения в HU, индекс x + y*nx + z*nx*ny, z — снизу вверх по пациенту. */
+export interface Volume {
+  nx: number;
+  ny: number;
+  nz: number;
+  spacing: [number, number, number]; // мм по x, y, z
+  data: Int16Array;
+  lo: number; // окно по умолчанию: 1-й и 99,5-й процентили
+  hi: number;
+}
+
+interface Layer { img: DicomImage; frame: number; key: number | undefined; order: number }
+
+export function buildVolume(series: Series): Volume {
+  // самый частый размер слоя; обзорные снимки другого размера отбрасываем
+  const sizes = new Map<string, number>();
+  for (const i of series.images) sizes.set(i.rows + 'x' + i.cols, (sizes.get(i.rows + 'x' + i.cols) ?? 0) + i.frames);
+  const [size] = [...sizes.entries()].sort((a, b) => b[1] - a[1])[0]!;
+  const imgs = series.images.filter((i) => i.rows + 'x' + i.cols === size);
+  const { rows: ny, cols: nx } = imgs[0]!;
+
+  const normal = normalOf(imgs[0]!.orientation);
+  const layers: Layer[] = [];
+  for (const img of imgs) {
+    for (let f = 0; f < img.frames; f++) {
+      const pos = img.framePositions?.[f] ?? (img.frames === 1 ? img.position : undefined);
+      layers.push({ img, frame: f, key: pos ? dot(pos, normal) : undefined, order: img.instance * 100000 + f });
+    }
+  }
+  const byPos = layers.every((l) => l.key !== undefined);
+  layers.sort(byPos ? (a, b) => a.key! - b.key! : (a, b) => a.order - b.order);
+
+  let dz = imgs[0]!.sliceGap ?? imgs[0]!.pixelSpacing?.[0] ?? 1;
+  if (byPos && layers.length > 1) {
+    const d = layers.slice(1).map((l, i) => l.key! - layers[i]!.key!).sort((a, b) => a - b);
+    const m = d[Math.floor(d.length / 2)]!;
+    if (m > 1e-6) dz = m;
+  }
+
+  const nz = layers.length, n = nx * ny;
+  const data = new Int16Array(n * nz);
+  layers.forEach((l, z) => {
+    const { pixels, slope, intercept } = l.img;
+    const off = l.frame * n;
+    for (let i = 0; i < n; i++) {
+      const v = Math.round(pixels[off + i]! * slope + intercept);
+      data[z * n + i] = v < -32768 ? -32768 : v > 32767 ? 32767 : v;
+    }
+  });
+
+  const ps = imgs[0]!.pixelSpacing ?? [1, 1];
+  const [lo, hi] = percentiles(data, 0.01, 0.995);
+  return { nx, ny, nz, spacing: [ps[1], ps[0], dz], data, lo, hi };
+}
+
+/** Направление «вверх по пациенту» для слоёв: перпендикуляр к слою, развёрнутый к голове (+z). */
+function normalOf(o: number[] | undefined): [number, number, number] {
+  if (!o || o.length < 6) return [0, 0, 1];
+  const [a, b, c, d, e, f] = o as [number, number, number, number, number, number];
+  const n: [number, number, number] = [b * f - c * e, c * d - a * f, a * e - b * d];
+  if (Math.hypot(...n) < 1e-6) return [0, 0, 1];
+  // слой, нормаль которого смотрит вниз, разворачиваем
+  return n[2] < 0 ? [-n[0], -n[1], -n[2]] : n;
+}
+
+const dot = (p: [number, number, number], n: [number, number, number]) => p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+
+function percentiles(data: Int16Array, a: number, b: number): [number, number] {
+  const step = Math.max(1, Math.floor(data.length / 200000));
+  const s: number[] = [];
+  for (let i = 0; i < data.length; i += step) s.push(data[i]!);
+  s.sort((x, y) => x - y);
+  return [s[Math.floor(a * (s.length - 1))]!, s[Math.ceil(b * (s.length - 1))]!];
+}
