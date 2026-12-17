@@ -8,7 +8,7 @@ import { ViewerScreen } from '../screens/Viewer';
 export type Busy = { phase: 'read'; p: OpenProgress } | { phase: 'save'; done: number; total: number };
 
 /** Итог последнего открытия — без самих снимков, чтобы они не держались в памяти. */
-export interface LastOpen { found: number; failed: OpenResult['failed'] }
+export interface LastOpen { found: number; failed: OpenResult['failed']; seconds?: number }
 
 export function App() {
   const [patients, setPatients] = useState<PatientMeta[] | null>(null);
@@ -24,6 +24,7 @@ export function App() {
 
   const open = async (files: { name: string; blob: Blob }[]) => {
     setSaveError(false);
+    const t0 = performance.now();
     setBusy({ phase: 'read', p: { bytesRead: 0, totalBytes: files.reduce((n, f) => n + f.blob.size, 0), images: 0 } });
     try {
       const r = await openFiles(files, (p) => setBusy({ phase: 'read', p }));
@@ -33,6 +34,7 @@ export function App() {
         setBusy({ phase: 'save', done: 0, total });
         await saveOpened(r.patients, (cat, done) => { setPatients(cat); setBusy({ phase: 'save', done, total }); });
       }
+      setLast({ found: total, failed: r.failed, seconds: (performance.now() - t0) / 1000 });
     } catch (e) {
       console.error(e);
       setSaveError(true);
@@ -41,11 +43,21 @@ export function App() {
       setBusy(null);
     }
   };
-  const demo = import.meta.env.DEV
-    ? async () => {
-        const { fakeArchive } = await import('../dev/fakeJaw');
-        await open([{ name: 'пример.zip', blob: new Blob([fakeArchive()]) }]);
-      }
+  // только при npm run dev: вымышленные примеры; большие КТ — из dev-samples (scripts/make-samples.ts)
+  const big = (file: string) => async () => {
+    const r = await fetch('./dev-samples/' + file);
+    if (!r.ok) { alert('Нет файла dev-samples/' + file + ': запустите scripts/make-samples.ts'); return; }
+    await open([{ name: file, blob: await r.blob() }]);
+  };
+  const demos: [string, () => void][] | undefined = import.meta.env.DEV
+    ? [
+        ['Пример (вымышленный)', async () => {
+          const { fakeArchive } = await import('../dev/fakeJaw');
+          await open([{ name: 'пример.zip', blob: new Blob([fakeArchive()]) }]);
+        }],
+        ['Большое КТ (проверка, 70 МБ)', big('big-400.zip')],
+        ['Очень большое КТ (проверка, 150 МБ)', big('big-520.zip')],
+      ]
     : undefined;
 
   if (!patients) return <div class="screen"><div class="hint">Открываю…</div></div>;
@@ -84,7 +96,7 @@ export function App() {
         : ''
       }
       onOpen={open}
-      onDemo={demo}
+      demos={demos}
       onPick={(p) => setNav({ patient: p.key })}
     />
   );

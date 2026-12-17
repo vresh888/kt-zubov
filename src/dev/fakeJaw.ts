@@ -88,11 +88,14 @@ export function fakeJaw(N = 144) {
   return { NX, NY, NZ, vol, mm: FOV / NX, pa: () => xray(sT - dsT, sT + dsT, 0.48, 0.93, 300, 0.05), opg: () => xray(0, S, 0.04, 0.96, 900, 0.075) };
 }
 
-/** Вымышленный архив: КТ, прицельный и ОПТГ одного пациента, прицельный другого. */
-export function fakeArchive(): Uint8Array {
-  const j = fakeJaw();
-  const name = new TextEncoder().encode('Морозова^Анна^Петровна');
-  const who = { patientId: 'DEMO-1', patientNameBytes: name, charset: 'ISO_IR 192', birthDate: '19850314' };
+/**
+ * Вымышленный архив: КТ, прицельный и ОПТГ одного пациента, прицельный другого.
+ * big — для проверки памяти на телефоне: только одно КТ размера N (настоящие КЛКТ — 400…600 точек по стороне).
+ */
+export function fakeArchive(big?: { N: number; id: string; name: string }): Uint8Array {
+  const j = fakeJaw(big?.N);
+  const name = new TextEncoder().encode(big?.name ?? 'Морозова^Анна^Петровна');
+  const who = { patientId: big?.id ?? 'DEMO-1', patientNameBytes: name, charset: 'ISO_IR 192', birthDate: '19850314' };
   const files: Record<string, Uint8Array> = {};
   const n = j.NX * j.NY;
   for (let z = 0; z < j.NZ; z++) {
@@ -104,6 +107,7 @@ export function fakeArchive(): Uint8Array {
       pixelSpacing: [j.mm, j.mm], position: [0, 0, z * j.mm], orientation: [1, 0, 0, 0, 1, 0], instance: j.NZ - z, sliceThickness: j.mm,
     });
   }
+  if (big) return zipSync(files, { level: 1 });
   const pa = j.pa(), opg = j.opg();
   files['DICOM/IO/0001'] = makeDicom({ ...who, rows: pa.h, cols: pa.w, pixels: pa.pixels, modality: 'IO', seriesUid: '1.2.826.0.1.2', studyDate: '20261214', imagerSpacing: [pa.mm, pa.mm] });
   files['DICOM/PX/0001'] = makeDicom({ ...who, rows: opg.h, cols: opg.w, pixels: opg.pixels.map((v) => 4095 - v), monochrome1: true, modality: 'PX', seriesUid: '1.2.826.0.1.3', studyDate: '20261128', imagerSpacing: [opg.mm, opg.mm] });

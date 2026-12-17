@@ -44,7 +44,7 @@ export function PatientsScreen(props: {
   last: LastOpen | null;
   error: string;
   onOpen: (files: { name: string; blob: Blob }[]) => void;
-  onDemo?: () => void;
+  demos?: [string, () => void][];
   onPick: (p: PatientMeta) => void;
 }) {
   const pick = (e: Event) => {
@@ -63,7 +63,8 @@ export function PatientsScreen(props: {
         <input type="file" multiple hidden onChange={pick} disabled={!!busy} />
       </label>
       <div class="hint">Архив .zip или файлы DICOM из почты, Telegram или «Файлов»</div>
-      {props.onDemo && !busy && <button class="btn ghost" onClick={props.onDemo}>Пример (вымышленный)</button>}
+      {!busy && props.demos?.map(([t, run]) => <button class="btn ghost" onClick={run}>{t}</button>)}
+      {import.meta.env.DEV && last?.seconds !== undefined && !busy && <div class="hint">Открыто и сохранено за {last.seconds.toFixed(1).replace('.', ',')} с</div>}
       {busy?.phase === 'read' && (
         <div class="prog">
           <b>Открываю снимки…</b>
