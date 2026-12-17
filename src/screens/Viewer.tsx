@@ -3,35 +3,35 @@ import type { Patient, Series } from '../dicom/group';
 import { KIND_TEXT } from '../dicom/group';
 import { buildVolume } from '../dicom/volume';
 import { GrayCanvas } from '../ui/GrayCanvas';
-import { adjustWindow, axial, windowGray, xrayValues } from '../view/gray';
+import { adjustWindow, windowGray, xrayValues } from '../view/gray';
 import { fmtDate } from './Patients';
+import { CtViewer, type CtTab } from './Ct';
 
 export function ViewerScreen(props: { patient: Patient; series: Series; onBack: () => void }) {
   const s = props.series;
+  const [tab, setTab] = useState<CtTab>('slices');
+  const ct = s.kind === 'ct';
   return (
-    <div class="screen">
+    <div class={'screen' + (ct ? ' with-tabs' : '')}>
       <div class="bar">
         <button class="back" onClick={props.onBack}>‹</button>
         <div class="who"><b>{props.patient.name}</b><span>{KIND_TEXT[s.kind]} · {fmtDate(s.studyDate)}</span></div>
       </div>
-      {s.kind === 'ct' ? <CtSlices series={s} /> : <Xray series={s} />}
+      {ct ? <CtSeries series={s} tab={tab} /> : <Xray series={s} />}
+      {ct && (
+        <nav class="tabs">
+          {([['slices', '▦', 'Срезы'], ['3d', '◆', '3D'], ['pano', '◠', 'Панорама']] as const).map(([k, i, t]) => (
+            <button class={tab === k ? 'on' : ''} onClick={() => setTab(k)}><i>{i}</i>{t}</button>
+          ))}
+        </nav>
+      )}
     </div>
   );
 }
 
-function CtSlices({ series }: { series: Series }) {
+function CtSeries({ series, tab }: { series: Series; tab: CtTab }) {
   const vol = useMemo(() => buildVolume(series), [series]);
-  const [z, setZ] = useState(() => Math.floor(vol.nz * 0.45));
-  // окно «кость»: нижняя граница выше мягких тканей
-  const lo = vol.lo + (vol.hi - vol.lo) * 0.3, hi = vol.hi;
-  const rgba = useMemo(() => windowGray(axial(vol, z), lo, hi), [vol, z]);
-  return (
-    <>
-      <div class="view"><GrayCanvas w={vol.nx} h={vol.ny} rgba={rgba} aspect={(vol.nx * vol.spacing[0]) / (vol.ny * vol.spacing[1])} class="fit" /><div class="lbl">Сверху</div><div class="lbl r">слой {z + 1} из {vol.nz}</div></div>
-      <div class="slider">Ниже <input type="range" min={0} max={vol.nz - 1} value={z} onInput={(e) => setZ(+(e.currentTarget as HTMLInputElement).value)} /> Выше</div>
-      <div class="small dim">{vol.nx}×{vol.ny}×{vol.nz}, шаг {vol.spacing.map((v) => v.toFixed(2)).join(' × ')} мм</div>
-    </>
-  );
+  return <CtViewer vol={vol} tab={tab} />;
 }
 
 function Xray({ series }: { series: Series }) {

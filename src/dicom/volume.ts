@@ -14,7 +14,8 @@ export interface Volume {
 
 interface Layer { img: DicomImage; frame: number; key: number | undefined; order: number }
 
-export function buildVolume(series: Series): Volume {
+/** maxVoxels — предел для телефона: больше — объём уменьшается вдвое при сборке. */
+export function buildVolume(series: Series, maxVoxels = 80_000_000): Volume {
   // самый частый размер слоя; обзорные снимки другого размера отбрасываем
   const sizes = new Map<string, number>();
   for (const i of series.images) sizes.set(i.rows + 'x' + i.cols, (sizes.get(i.rows + 'x' + i.cols) ?? 0) + i.frames);
@@ -41,19 +42,39 @@ export function buildVolume(series: Series): Volume {
   }
 
   const nz = layers.length, n = nx * ny;
-  const data = new Int16Array(n * nz);
-  layers.forEach((l, z) => {
-    const { pixels, slope, intercept } = l.img;
-    const off = l.frame * n;
-    for (let i = 0; i < n; i++) {
-      const v = Math.round(pixels[off + i]! * slope + intercept);
-      data[z * n + i] = v < -32768 ? -32768 : v > 32767 ? 32767 : v;
-    }
-  });
-
   const ps = imgs[0]!.pixelSpacing ?? [1, 1];
+  const value = (l: Layer, i: number) => l.img.pixels[l.frame * n + i]! * l.img.slope + l.img.intercept;
+
+  if (n * nz <= maxVoxels) {
+    const data = new Int16Array(n * nz);
+    layers.forEach((l, z) => { for (let i = 0; i < n; i++) data[z * n + i] = clamp16(value(l, i)); });
+    const [lo, hi] = percentiles(data, 0.01, 0.995);
+    return { nx, ny, nz, spacing: [ps[1], ps[0], dz], data, lo, hi };
+  }
+  // Слишком большой для телефона: сразу собираем уменьшенный вдвое (среднее 2×2×2), полный не держим в памяти.
+  const mx = nx >> 1, my = ny >> 1, mz = nz >> 1, m = mx * my;
+  const data = new Int16Array(m * mz), acc = new Float32Array(m);
+  for (let z = 0; z < mz; z++) {
+    acc.fill(0);
+    for (const l of [layers[2 * z]!, layers[2 * z + 1]!])
+      for (let y = 0; y < 2 * my; y++) for (let x = 0; x < 2 * mx; x++) acc[(x >> 1) + (y >> 1) * mx]! += value(l, x + y * nx);
+    for (let i = 0; i < m; i++) data[z * m + i] = clamp16(acc[i]! / 8);
+  }
   const [lo, hi] = percentiles(data, 0.01, 0.995);
-  return { nx, ny, nz, spacing: [ps[1], ps[0], dz], data, lo, hi };
+  return { nx: mx, ny: my, nz: mz, spacing: [ps[1] * 2, ps[0] * 2, dz * 2], data, lo, hi };
+}
+
+const clamp16 = (v: number) => { const r = Math.round(v); return r < -32768 ? -32768 : r > 32767 ? 32767 : r; };
+
+/** Уменьшение уже собранного объёма вдвое (среднее 2×2×2). */
+export function halveVolume(v: Volume): Volume {
+  const mx = v.nx >> 1, my = v.ny >> 1, mz = v.nz >> 1, data = new Int16Array(mx * my * mz);
+  for (let z = 0; z < mz; z++) for (let y = 0; y < my; y++) for (let x = 0; x < mx; x++) {
+    let s = 0;
+    for (let k = 0; k < 8; k++) s += v.data[(2 * x + (k & 1)) + (2 * y + ((k >> 1) & 1)) * v.nx + (2 * z + (k >> 2)) * v.nx * v.ny]!;
+    data[x + y * mx + z * mx * my] = clamp16(s / 8);
+  }
+  return { ...v, nx: mx, ny: my, nz: mz, spacing: [v.spacing[0] * 2, v.spacing[1] * 2, v.spacing[2] * 2], data };
 }
 
 /** Направление «вверх по пациенту» для слоёв: перпендикуляр к слою, развёрнутый к голове (+z). */

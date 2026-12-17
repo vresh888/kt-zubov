@@ -52,3 +52,13 @@ describe('buildVolume', () => {
     expect(v.hi).toBe(4000);
   });
 });
+
+describe('buildVolume: большой объём', () => {
+  it('больше предела — собирается уменьшенным вдвое', () => {
+    const imgs = [0, 1, 2, 3].map((z) => img({ rows: 2, cols: 4, position: [0, 0, z], pixels: new Int16Array(8).fill(z * 10) }));
+    const v = buildVolume(series(imgs), 16);
+    expect([v.nx, v.ny, v.nz]).toEqual([2, 1, 2]);
+    expect(v.spacing.map((s) => +s.toFixed(3))).toEqual([0.4, 0.5, 2]);
+    expect(Array.from(v.data)).toEqual([5, 5, 25, 25]);
+  });
+});
