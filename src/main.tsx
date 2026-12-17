@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { App } from './app/App';
 import './styles.css';
 
-render(<p>КТ зубов</p>, document.getElementById('app')!);
+render(<App />, document.getElementById('app')!);
