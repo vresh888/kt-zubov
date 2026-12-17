@@ -1,6 +1,8 @@
+import type { JSX } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import type { Volume } from '../dicom/volume';
-import { axialPlane, coronal, sagittal } from '../view/mpr';
+import { axialPlane, coronal, sagittal, type Plane } from '../view/mpr';
+import { NO_ZOOM, type Zoom } from '../view/zoom';
 import { archLength, archPoints, crossSection, fitArch, panorama } from '../view/arch';
 import { prepare3d } from '../view/volume3d';
 import { OBLIQUE, FRONT, type Camera } from '../view/render3d';
@@ -25,33 +27,68 @@ export function CtViewer({ vol, tab }: { vol: Volume; tab: CtTab }) {
   return <CtSlices vol={vol} />;
 }
 
+type Side = 'ax' | 'co' | 'sa';
+const SIDE_TEXT: Record<Side, string> = { ax: 'Сверху', co: 'Спереди', sa: 'Сбоку' };
+
 function CtSlices({ vol }: { vol: Volume }) {
   const [x, setX] = useState(Math.floor(vol.nx * 0.36));
   const [y, setY] = useState(Math.floor(vol.ny * 0.4));
   const [z, setZ] = useState(Math.floor(vol.nz * 0.45));
   const [win, setWin] = useState<Win>('bone');
+  const [main, setMain] = useState<Side>('ax');
+  // увеличение у каждого ракурса своё и сохраняется, когда ракурсы меняются местами
+  const [zooms, setZooms] = useState<Record<Side, Zoom>>({ ax: NO_ZOOM, co: NO_ZOOM, sa: NO_ZOOM });
   const [lo, hi] = windowOf(vol, win);
-  const ax = axialPlane(vol, z);
-  const co = useMemo(() => coronal(vol, y), [vol, y]);
-  const sa = useMemo(() => sagittal(vol, x), [vol, x]);
+  const planes: Record<Side, Plane> = {
+    ax: axialPlane(vol, z),
+    co: useMemo(() => coronal(vol, y), [vol, y]),
+    sa: useMemo(() => sagittal(vol, x), [vol, x]),
+  };
   const fx = (x + 0.5) / vol.nx, fy = (y + 0.5) / vol.ny, fz = 1 - (z + 0.5) / vol.nz;
   const clampI = (f: number, n: number) => Math.max(0, Math.min(n - 1, Math.floor(f * n)));
+  const setZv = (b: number) => setZ(vol.nz - 1 - clampI(b, vol.nz));
+  const point: Record<Side, (a: number, b: number) => void> = {
+    ax: (a, b) => { setX(clampI(a, vol.nx)); setY(clampI(b, vol.ny)); },
+    co: (a, b) => { setX(clampI(a, vol.nx)); setZv(b); },
+    sa: (a, b) => { setY(clampI(a, vol.ny)); setZv(b); },
+  };
+  const lines: Record<Side, JSX.Element> = {
+    ax: <><HLine y={fy} color={CO} /><VLine x={fx} color={SA} /></>,
+    co: <><HLine y={fz} color={AX} /><VLine x={fx} color={SA} /></>,
+    sa: <><HLine y={fz} color={AX} /><VLine x={fy} color={CO} /></>,
+  };
+  // ползунок под большим ракурсом листает его слои
+  const layer: Record<Side, { v: number; n: number; set: (v: number) => void; a: string; b: string; flip?: boolean }> = {
+    ax: { v: z, n: vol.nz, set: setZ, a: 'Ниже', b: 'Выше' },
+    co: { v: y, n: vol.ny, set: setY, a: 'Сзади', b: 'Спереди', flip: true },
+    sa: { v: x, n: vol.nx, set: setX, a: 'Правая', b: 'Левая' }, // как на снимке: правая сторона пациента слева
+  };
+  const L = layer[main];
+  const sv = L.flip ? L.n - 1 - L.v : L.v;
+  const view = (s: Side, big: boolean) => (
+    <PlaneView
+      plane={planes[s]}
+      lo={lo}
+      hi={hi}
+      label={'● ' + SIDE_TEXT[s]}
+      labelR={big ? `слой ${sv + 1} из ${L.n}` : undefined}
+      onPoint={point[s]}
+      zoom={zooms[s]}
+      onZoom={(zz) => setZooms((o) => ({ ...o, [s]: zz }))}
+      maxH={big ? '62vh' : '30vh'}
+      corner={!big && <button class="pv-btn" onClick={() => { setMain(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>⤢ Крупно</button>}
+    >
+      {lines[s]}
+    </PlaneView>
+  );
+  const small = (['ax', 'co', 'sa'] as Side[]).filter((s) => s !== main);
   return (
     <>
-      <PlaneView plane={ax} lo={lo} hi={hi} label="● Сверху" labelR={`слой ${z + 1} из ${vol.nz}`} onPoint={(a, b) => { setX(clampI(a, vol.nx)); setY(clampI(b, vol.ny)); }}>
-        <HLine y={fy} color={CO} /><VLine x={fx} color={SA} />
-      </PlaneView>
-      <div class="slider">Ниже <input type="range" min={0} max={vol.nz - 1} value={z} onInput={(e) => setZ(+(e.currentTarget as HTMLInputElement).value)} /> Выше</div>
-      <div class="two">
-        <PlaneView plane={co} lo={lo} hi={hi} label="Спереди" onPoint={(a, b) => { setX(clampI(a, vol.nx)); setZ(vol.nz - 1 - clampI(b, vol.nz)); }}>
-          <HLine y={fz} color={AX} /><VLine x={fx} color={SA} />
-        </PlaneView>
-        <PlaneView plane={sa} lo={lo} hi={hi} label="Сбоку" onPoint={(a, b) => { setY(clampI(a, vol.ny)); setZ(vol.nz - 1 - clampI(b, vol.nz)); }}>
-          <HLine y={fz} color={AX} /><VLine x={fy} color={CO} />
-        </PlaneView>
-      </div>
+      {view(main, true)}
+      <div class="slider">{L.a} <input type="range" min={0} max={L.n - 1} value={sv} onInput={(e) => { const v = +(e.currentTarget as HTMLInputElement).value; L.set(L.flip ? L.n - 1 - v : v); }} /> {L.b}</div>
+      <div class="two">{small.map((s) => <div>{view(s, false)}</div>)}</div>
       <div class="chips">{(['bone', 'teeth', 'soft'] as Win[]).map((w) => <button class={'chip' + (w === win ? ' on' : '')} onClick={() => setWin(w)}>{WIN_TEXT[w]}</button>)}</div>
-      <div class="small dim">Нажмите на срез — два других покажут это место. Слева на снимке — правая сторона пациента.</div>
+      <div class="small dim">Нажмите на срез — два других покажут это место. «⤢ Крупно» — сделать срез большим. Два пальца — увеличить, двойное нажатие — обратно. Слева на снимке — правая сторона пациента.</div>
     </>
   );
 }
