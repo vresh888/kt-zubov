@@ -110,3 +110,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .pv-in canvas.fill { display: block; width: 100%; height: 100%; }
 .pv-corner { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 6px; }
 .pv-btn { background: rgba(255,255,255,.92); color: var(--navy); font-size: 12px; font-weight: 700; padding: 6px 9px; border-radius: 9px; }
+
+/* Длина канала на рентгене */
+.info.canal { background: var(--tile); border-radius: 16px; padding: 12px 14px; margin: 10px 0; display: grid; gap: 8px; }
+.info.canal .ln { display: flex; justify-content: space-between; align-items: baseline; font-size: 15px; }
+.info.canal .ln b { font-family: var(--display); font-size: 22px; color: #c47d0e; }
+.info.canal .btn { background: #fff; min-height: 42px; }
