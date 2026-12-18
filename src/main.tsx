@@ -21,4 +21,9 @@ if (import.meta.env.DEV) {
   console.error = (...a: unknown[]) => { err(...a); show(a.map((x) => (x instanceof Error ? x.stack || x.message : String(x))).join(' ')); };
 }
 
+// В опубликованной версии приложение открывается и без интернета (public/sw.js).
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
 render(<App />, document.getElementById('app')!);
