@@ -63,6 +63,8 @@ function Xray({ image: img, kind }: { image: DicomImage; kind: ShotKind }) {
         w={img.cols} h={img.rows} rgba={rgba} maxH="66vh"
         ratio={ps ? (img.cols * ps[1]) / (img.rows * ps[0]) : img.cols / img.rows}
         onPoint={(px, py) => setPts([...pts, [px, py]])}
+        shot
+        caption={ps && pts.length > 1 ? `Длина канала ${fmtMm(mm)} мм` : undefined}
       >
         {pts.length > 1 && <polyline points={path} fill="none" stroke={CANAL} stroke-width={2.5} stroke-linejoin="round" vector-effect="non-scaling-stroke" />}
         {pts.map(([px, py]) => (

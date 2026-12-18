@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useMemo, useState } from 'preact/hooks';
+import { useMemo, useRef, useState } from 'preact/hooks';
 import type { Volume } from '../dicom/volume';
 import { axialPlane, coronal, sagittal, type Plane } from '../view/mpr';
 import { NO_ZOOM, type Zoom } from '../view/zoom';
@@ -8,6 +8,7 @@ import { prepare3d } from '../view/volume3d';
 import { OBLIQUE, FRONT, type Camera } from '../view/render3d';
 import { HLine, PlaneView, VLine } from '../ui/PlaneView';
 import { View3D } from '../ui/View3D';
+import { ShotButton } from '../ui/Shot';
 
 const AX = '#4aa3ff', CO = '#3ccf7a', SA = '#ffb547';
 type Win = 'bone' | 'teeth' | 'soft';
@@ -76,6 +77,7 @@ function CtSlices({ vol }: { vol: Volume }) {
       zoom={zooms[s]}
       onZoom={(zz) => setZooms((o) => ({ ...o, [s]: zz }))}
       maxH={big ? '62vh' : '30vh'}
+      shot={big}
       corner={!big && <button class="pv-btn" onClick={() => { setMain(s); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>⤢ Крупно</button>}
     >
       {lines[s]}
@@ -107,7 +109,7 @@ function CtPanorama({ vol }: { vol: Volume }) {
   const here = pts.reduce((b, p) => (Math.abs(p.s - s) < Math.abs(b.s - s) ? p : b), pts[0]!);
   return (
     <>
-      <PlaneView plane={pano} lo={lo} hi={hi} label="Панорама" labelR="прав. ← → лев." onPoint={(a) => setS(Math.max(0, Math.min(len, a * pano.mmW)))}>
+      <PlaneView plane={pano} lo={lo} hi={hi} label="Панорама" labelR="прав. ← → лев." shot onPoint={(a) => setS(Math.max(0, Math.min(len, a * pano.mmW)))}>
         {offs.map((o, i) => <VLine x={(s + o) / pano.mmW} color={i === 1 ? CO : 'rgba(60,207,122,.5)'} />)}
       </PlaneView>
       <div class="sec">Поперечные срезы · нажмите на панораму</div>
@@ -131,7 +133,8 @@ function Ct3D({ vol }: { vol: Volume }) {
   const [cam, setCam] = useState<Camera>(OBLIQUE);
   const [show, setShow] = useState(false);
   const mode = Math.abs(iso - ISO.teeth) < Math.abs(iso - ISO.bone) ? 'teeth' : 'bone';
-  const view = <View3D vol={v3} iso={iso} camera={cam} onCamera={setCam} class="fill" />;
+  const snap = useRef<(() => Promise<Blob>) | null>(null);
+  const view = <View3D vol={v3} iso={iso} camera={cam} onCamera={setCam} class="fill" snap={snap} />;
   if (show)
     return (
       <div class="show-patient">
@@ -141,7 +144,11 @@ function Ct3D({ vol }: { vol: Volume }) {
     );
   return (
     <>
-      <div class="view v3">{view}<div class="lbl">Крутите пальцем</div></div>
+      <div class="view v3">
+        {view}
+        <div class="lbl">Крутите пальцем</div>
+        <div class="pv-corner"><ShotButton take={() => snap.current?.() ?? Promise.reject(new Error('no 3d'))} /></div>
+      </div>
       <div class="seg">
         <button class={mode === 'bone' ? 'on' : ''} onClick={() => setIso(ISO.bone)}>Кость и зубы</button>
         <button class={mode === 'teeth' ? 'on' : ''} onClick={() => setIso(ISO.teeth)}>Только зубы</button>

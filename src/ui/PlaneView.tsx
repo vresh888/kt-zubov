@@ -4,6 +4,7 @@ import type { Plane } from '../view/mpr';
 import { windowGray } from '../view/gray';
 import { NO_ZOOM, panBy, toImage, viewBoxOf, zoomAt, type Zoom } from '../view/zoom';
 import { GrayCanvas } from './GrayCanvas';
+import { captureFrame, ShotButton } from './Shot';
 
 /**
  * Картинка среза в правильных пропорциях (по миллиметрам). Поверх — рисунок в SVG
@@ -19,6 +20,8 @@ type Common = {
   onZoom?: (z: Zoom) => void;
   corner?: ComponentChildren;
   maxH?: string; // предел высоты, по умолчанию 62vh
+  shot?: boolean; // кнопка 📷 «Снимок экрана»
+  caption?: string; // подпись внизу на снимке экрана (например, длина канала)
   children?: ComponentChildren;
 };
 
@@ -106,6 +109,19 @@ export function ZoomImage(props: Common & { w: number; h: number; rgba: Uint8Cla
       {props.labelR && <div class="lbl r">{props.labelR}</div>}
       <div class="pv-corner">
         {z.k > 1 && <button class="pv-btn" onClick={() => setZ(NO_ZOOM)}>1:1</button>}
+        {props.shot && (
+          <ShotButton
+            take={() => captureFrame({
+              frame: frame.current!,
+              image: frame.current!.querySelector('canvas')!,
+              svg: frame.current!.querySelector('svg'),
+              zoom: zr.current,
+              label: props.label,
+              labelR: props.labelR,
+              caption: props.caption,
+            })}
+          />
+        )}
         {props.corner}
       </div>
     </div>

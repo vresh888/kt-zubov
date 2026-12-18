@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { FRONT, Renderer3d, type Camera } from '../view/render3d';
 import type { Volume3d } from '../view/volume3d';
+import { captureCanvas } from './Shot';
 
 /** 3D-модель: один палец — повернуть, два — приблизить, колесо мыши — приблизить. */
-export function View3D(props: { vol: Volume3d; iso: number; camera: Camera; onCamera: (c: Camera) => void; class?: string }) {
+export function View3D(props: {
+  vol: Volume3d;
+  iso: number;
+  camera: Camera;
+  onCamera: (c: Camera) => void;
+  class?: string;
+  /** сюда кладётся функция «снимок экрана» */
+  snap?: { current: (() => Promise<Blob>) | null };
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   const r3 = useRef<Renderer3d | null>(null);
   const [failed, setFailed] = useState(false);
@@ -31,6 +40,13 @@ export function View3D(props: { vol: Volume3d; iso: number; camera: Camera; onCa
     return () => { ro.disconnect(); r3.current?.dispose(); r3.current = null; };
   }, [props.vol]);
   useEffect(redraw, [props.iso, props.camera]);
+  if (props.snap)
+    props.snap.current = () => {
+      // холст WebGL после показа очищается: рисуем заново и сразу забираем картинку
+      if (!r3.current || !ref.current) return Promise.reject(new Error('no 3d'));
+      r3.current.draw(cam.current, iso.current);
+      return captureCanvas(ref.current);
+    };
 
   const pts = useRef(new Map<number, { x: number; y: number }>());
   const set = (c: Camera) => { cam.current = c; props.onCamera(c); };

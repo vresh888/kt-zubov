@@ -116,3 +116,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .info.canal .ln { display: flex; justify-content: space-between; align-items: baseline; font-size: 15px; }
 .info.canal .ln b { font-family: var(--display); font-size: 22px; color: #c47d0e; }
 .info.canal .btn { background: #fff; min-height: 42px; }
+
+/* Снимок экрана */
+.pv-btn.shot { font-size: 15px; padding: 4px 8px; line-height: 1; }
+.shot-sheet .shot-img { display: block; width: 100%; max-height: 52vh; object-fit: contain; background: #000; border-radius: 14px; margin: 4px 0 12px; }
+.btn.btn-close { width: 100%; background: #fff; margin-top: 8px; }
