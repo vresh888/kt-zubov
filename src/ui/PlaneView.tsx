@@ -11,10 +11,7 @@ import { GrayCanvas } from './GrayCanvas';
  * Короткое нажатие сообщает точку картинки; два пальца — увеличить, один палец по увеличенной — сдвинуть,
  * двойное нажатие или «1:1» — обратно. Увеличение можно хранить снаружи (zoom/onZoom), чтобы оно не терялось.
  */
-export function PlaneView(props: {
-  plane: Plane;
-  lo: number;
-  hi: number;
+type Common = {
   label?: string;
   labelR?: string;
   onPoint?: (x: number, y: number) => void;
@@ -23,9 +20,16 @@ export function PlaneView(props: {
   corner?: ComponentChildren;
   maxH?: string; // предел высоты, по умолчанию 62vh
   children?: ComponentChildren;
-}) {
-  const { plane: p } = props;
-  const rgba = useMemo(() => windowGray(p.values, props.lo, props.hi), [p, props.lo, props.hi]);
+};
+
+export function PlaneView(props: Common & { plane: Plane; lo: number; hi: number }) {
+  const { plane: p, lo, hi, ...rest } = props;
+  const rgba = useMemo(() => windowGray(p.values, lo, hi), [p, lo, hi]);
+  return <ZoomImage {...rest} w={p.w} h={p.h} rgba={rgba} ratio={p.mmW / p.mmH} />;
+}
+
+/** Любая серая картинка (срез, рентген) с увеличением двумя пальцами. ratio — ширина к высоте в миллиметрах. */
+export function ZoomImage(props: Common & { w: number; h: number; rgba: Uint8ClampedArray; ratio: number }) {
   const [own, setOwn] = useState<Zoom>(NO_ZOOM);
   const z = props.zoom ?? own;
   const zr = useRef(z);
@@ -86,7 +90,7 @@ export function PlaneView(props: {
       <div
         ref={frame}
         class={'pv' + (z.k > 1 ? ' zoomed' : '')}
-        style={{ aspectRatio: `${p.mmW} / ${p.mmH}`, width: `min(100%, calc(${maxH} * ${p.mmW / p.mmH}))` }}
+        style={{ aspectRatio: `${props.ratio}`, width: `min(100%, calc(${maxH} * ${props.ratio}))` }}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
@@ -94,7 +98,7 @@ export function PlaneView(props: {
         onWheel={wheel}
       >
         <div class="pv-in" style={{ transform: `translate(${z.ox * 100}%, ${z.oy * 100}%) scale(${z.k})` }}>
-          <GrayCanvas w={p.w} h={p.h} rgba={rgba} class="fill" />
+          <GrayCanvas w={props.w} h={props.h} rgba={props.rgba} class="fill" />
         </div>
         {props.children && <svg class="over" viewBox={viewBoxOf(z)} preserveAspectRatio="none">{props.children}</svg>}
       </div>

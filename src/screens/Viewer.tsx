@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { KIND_TEXT } from '../dicom/group';
 import type { DicomImage } from '../dicom/types';
 import { loadShot, type PatientMeta, type ShotData, type ShotMeta } from '../storage/shelf';
-import { GrayCanvas } from '../ui/GrayCanvas';
+import { ZoomImage } from '../ui/PlaneView';
 import { ConfirmDelete } from '../ui/Confirm';
 import { adjustWindow, windowGray, xrayValues } from '../view/gray';
 import { fmtDate, size } from './Patients';
@@ -53,7 +53,8 @@ function Xray({ image: img }: { image: DicomImage }) {
   const ps = img.pixelSpacing;
   return (
     <>
-      <div class="view"><GrayCanvas w={img.cols} h={img.rows} rgba={rgba} aspect={ps ? (img.cols * ps[1]) / (img.rows * ps[0]) : undefined} class="fit" /></div>
+      <ZoomImage w={img.cols} h={img.rows} rgba={rgba} ratio={ps ? (img.cols * ps[1]) / (img.rows * ps[0]) : img.cols / img.rows} maxH="66vh" />
+      <div class="small dim">Два пальца — увеличить, одним пальцем двигать, двойное нажатие — обратно.</div>
       <div class="slider">Яркость <input type="range" min={-50} max={50} value={b} onInput={(e) => setB(+(e.currentTarget as HTMLInputElement).value)} /></div>
       <div class="slider">Контраст <input type="range" min={-50} max={80} value={c} onInput={(e) => setC(+(e.currentTarget as HTMLInputElement).value)} /></div>
       <div class="row2"><button class="btn" onClick={() => { setB(0); setC(0); }}>Сбросить</button></div>
