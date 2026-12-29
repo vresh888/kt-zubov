@@ -51,6 +51,16 @@ export function buildVolume(series: Series, maxVoxels = 80_000_000): Volume {
     const [lo, hi] = percentiles(data, 0.01, 0.995);
     return { nx, ny, nz, spacing: [ps[1], ps[0], dz], data, lo, hi };
   }
+  // Слой уже не больше 512×512 (большие уменьшены при чтении, open.ts) — вдвое уменьшаем только число слоёв.
+  if (n <= 512 * 512) {
+    const mz = nz >> 1, data = new Int16Array(n * mz);
+    for (let z = 0; z < mz; z++) {
+      const a = layers[2 * z]!, b = layers[2 * z + 1]!;
+      for (let i = 0; i < n; i++) data[z * n + i] = clamp16((value(a, i) + value(b, i)) / 2);
+    }
+    const [lo, hi] = percentiles(data, 0.01, 0.995);
+    return { nx, ny, nz: mz, spacing: [ps[1], ps[0], dz * 2], data, lo, hi };
+  }
   // Слишком большой для телефона: сразу собираем уменьшенный вдвое (среднее 2×2×2), полный не держим в памяти.
   const mx = nx >> 1, my = ny >> 1, mz = nz >> 1, m = mx * my;
   const data = new Int16Array(m * mz), acc = new Float32Array(m);

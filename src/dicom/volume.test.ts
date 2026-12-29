@@ -54,11 +54,20 @@ describe('buildVolume', () => {
 });
 
 describe('buildVolume: большой объём', () => {
-  it('больше предела — собирается уменьшенным вдвое', () => {
+  it('больше предела, слой до 512×512 — вдвое меньше только слоёв', () => {
     const imgs = [0, 1, 2, 3].map((z) => img({ rows: 2, cols: 4, position: [0, 0, z], pixels: new Int16Array(8).fill(z * 10) }));
     const v = buildVolume(series(imgs), 16);
-    expect([v.nx, v.ny, v.nz]).toEqual([2, 1, 2]);
+    expect([v.nx, v.ny, v.nz]).toEqual([4, 2, 2]);
+    expect(v.spacing.map((s) => +s.toFixed(3))).toEqual([0.2, 0.25, 2]);
+    expect(Array.from({ length: 2 }, (_, z) => v.data[z * 8])).toEqual([5, 25]);
+  });
+
+  it('больше предела, слой больше 512×512 — вдвое по всем сторонам', () => {
+    const cols = 512 * 512 + 2, n = 2 * cols;
+    const imgs = [0, 1, 2, 3].map((z) => img({ rows: 2, cols, position: [0, 0, z], pixels: new Int16Array(n).fill(z * 10) }));
+    const v = buildVolume(series(imgs), n);
+    expect([v.nx, v.ny, v.nz]).toEqual([cols / 2, 1, 2]);
     expect(v.spacing.map((s) => +s.toFixed(3))).toEqual([0.4, 0.5, 2]);
-    expect(Array.from(v.data)).toEqual([5, 5, 25, 25]);
+    expect([v.data[0], v.data[cols / 2]]).toEqual([5, 25]);
   });
 });

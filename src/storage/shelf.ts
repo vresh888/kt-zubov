@@ -106,6 +106,7 @@ export async function saveOpened(patients: Patient[], onShot?: (cat: PatientMeta
     for (const s of p.series) {
       const id = shotId(p.key, s);
       const { data, slices, bytes, thumb } = prepareShot(s);
+      s.images = []; // слои больше не нужны: объём собран, отпускаем память до записи
       cat = addToCatalog(cat, p, { id, kind: s.kind, studyDate: s.studyDate, slices, bytes, thumb });
       await write(cat, [id, data]);
       onShot?.(cat, ++k, total);
