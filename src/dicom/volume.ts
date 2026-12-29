@@ -15,7 +15,14 @@ export interface Volume {
 interface Layer { img: DicomImage; frame: number; key: number | undefined; order: number }
 
 /** maxVoxels — предел для телефона: больше — объём уменьшается вдвое при сборке. */
-export function buildVolume(series: Series, maxVoxels = 80_000_000): Volume {
+export function buildVolume(series: Series, maxVoxels = 80_000_000, opts: { consume?: boolean } = {}): Volume {
+  const v = build(series, maxVoxels, opts.consume ?? false);
+  return v;
+}
+
+/** consume: отпускать пиксели слоя, как только он перенесён в объём (на телефоне слои и объём вместе не помещаются). */
+function build(series: Series, maxVoxels: number, consume: boolean): Volume {
+  const done = (l: Layer) => { if (consume && l.img.frames === 1) l.img.pixels = EMPTY; };
   // самый частый размер слоя; обзорные снимки другого размера отбрасываем
   const sizes = new Map<string, number>();
   for (const i of series.images) sizes.set(i.rows + 'x' + i.cols, (sizes.get(i.rows + 'x' + i.cols) ?? 0) + i.frames);
@@ -47,7 +54,7 @@ export function buildVolume(series: Series, maxVoxels = 80_000_000): Volume {
 
   if (n * nz <= maxVoxels) {
     const data = new Int16Array(n * nz);
-    layers.forEach((l, z) => { for (let i = 0; i < n; i++) data[z * n + i] = clamp16(value(l, i)); });
+    layers.forEach((l, z) => { for (let i = 0; i < n; i++) data[z * n + i] = clamp16(value(l, i)); done(l); });
     const [lo, hi] = percentiles(data, 0.01, 0.995);
     return { nx, ny, nz, spacing: [ps[1], ps[0], dz], data, lo, hi };
   }
@@ -57,6 +64,7 @@ export function buildVolume(series: Series, maxVoxels = 80_000_000): Volume {
     for (let z = 0; z < mz; z++) {
       const a = layers[2 * z]!, b = layers[2 * z + 1]!;
       for (let i = 0; i < n; i++) data[z * n + i] = clamp16((value(a, i) + value(b, i)) / 2);
+      done(a); done(b);
     }
     const [lo, hi] = percentiles(data, 0.01, 0.995);
     return { nx, ny, nz: mz, spacing: [ps[1], ps[0], dz * 2], data, lo, hi };
@@ -69,11 +77,13 @@ export function buildVolume(series: Series, maxVoxels = 80_000_000): Volume {
     for (const l of [layers[2 * z]!, layers[2 * z + 1]!])
       for (let y = 0; y < 2 * my; y++) for (let x = 0; x < 2 * mx; x++) acc[(x >> 1) + (y >> 1) * mx]! += value(l, x + y * nx);
     for (let i = 0; i < m; i++) data[z * m + i] = clamp16(acc[i]! / 8);
+    done(layers[2 * z]!); done(layers[2 * z + 1]!);
   }
   const [lo, hi] = percentiles(data, 0.01, 0.995);
   return { nx: mx, ny: my, nz: mz, spacing: [ps[1] * 2, ps[0] * 2, dz * 2], data, lo, hi };
 }
 
+const EMPTY = new Int16Array(0);
 const clamp16 = (v: number) => { const r = Math.round(v); return r < -32768 ? -32768 : r > 32767 ? 32767 : r; };
 
 /** Уменьшение уже собранного объёма вдвое (среднее 2×2×2). */

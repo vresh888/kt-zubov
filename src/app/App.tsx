@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { openFiles, type OpenProgress, type OpenResult } from '../dicom/open';
-import { deletePatient, deleteShot, loadCatalog, saveOpened, type PatientMeta } from '../storage/shelf';
+import { clearOldStorage, deletePatient, deleteShot, loadCatalog, saveOpened, type PatientMeta } from '../storage/shelf';
+import { crashText, mark, markDone, takeCrash } from './trace';
 import { FolderScreen, PatientsScreen } from '../screens/Patients';
 import { ViewerScreen } from '../screens/Viewer';
 
@@ -17,26 +18,45 @@ export function App() {
   const [last, setLast] = useState<LastOpen | null>(null);
   const [saveError, setSaveError] = useState(false);
   const [nav, setNav] = useState<{ patient?: string; shot?: string }>({});
+  const [crash, setCrash] = useState(takeCrash);
 
   useEffect(() => {
     loadCatalog().then(setPatients, (e) => { console.error(e); setLoadError(true); setPatients([]); });
+    clearOldStorage(); // снимки прежней версии, которые хранились на телефоне
   }, []);
 
   const open = async (files: { name: string; blob: Blob }[]) => {
     setSaveError(false);
+    setCrash(null);
     const t0 = performance.now();
+    const mbs = (n: number) => Math.round(n / 1048576);
+    let marked = -1;
+    mark('read', 'начало');
     setBusy({ phase: 'read', p: { bytesRead: 0, totalBytes: files.reduce((n, f) => n + f.blob.size, 0), images: 0 } });
     try {
-      const r = await openFiles(files, (p) => setBusy({ phase: 'read', p }));
+      const r = await openFiles(files, (p) => {
+        setBusy({ phase: 'read', p });
+        if (p.images >= marked + 50) { marked = p.images; mark('read', `файлов ${p.images}, ${mbs(p.bytesRead)} из ${mbs(p.totalBytes)} МБ`); }
+      });
       const total = r.patients.reduce((n, p) => n + p.series.length, 0);
+      const slices = r.patients.reduce((n, p) => n + p.series.reduce((k, s) => k + s.images.length, 0), 0);
       setLast({ found: total, failed: r.failed });
+      let opened: { patient: string; shot: string } | undefined;
       if (total) {
+        mark('build', `снимков ${total}, слоёв ${slices}`);
         setBusy({ phase: 'save', done: 0, total });
-        await saveOpened(r.patients, (cat, done) => { setPatients(cat); setBusy({ phase: 'save', done, total }); });
+        const cat = await saveOpened(r.patients, (c, done) => { setPatients(c); setBusy({ phase: 'save', done, total }); });
+        // открыли одно КТ или один снимок — сразу показываем его
+        const p = r.patients.length === 1 && r.patients[0]!.series.length === 1 ? cat.find((c) => c.key === r.patients[0]!.key) : undefined;
+        const s = p?.shots.find((x) => x.id === p.key + '#' + r.patients[0]!.series[0]!.uid);
+        if (p && s) opened = { patient: p.key, shot: s.id };
       }
+      markDone();
       setLast({ found: total, failed: r.failed, seconds: (performance.now() - t0) / 1000 });
+      if (opened) setNav(opened);
     } catch (e) {
       console.error(e);
+      markDone();
       setSaveError(true);
       loadCatalog().then(setPatients, () => {});
     } finally {
@@ -91,8 +111,9 @@ export function App() {
       busy={busy}
       last={last}
       error={
-        loadError ? 'Не удалось прочитать сохранённые снимки. Закройте приложение и откройте снова.'
-        : saveError ? 'Не все снимки сохранились: на телефоне может не хватать места. Удалите ненужные снимки и откройте архив ещё раз.'
+        loadError ? 'Не удалось запустить приложение. Закройте его и откройте снова.'
+        : saveError ? 'Не все снимки открылись. Закройте приложение, откройте снова и выберите архив ещё раз.'
+        : crash ? crashText(crash)
         : ''
       }
       onOpen={open}

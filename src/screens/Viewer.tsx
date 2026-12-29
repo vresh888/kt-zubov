@@ -8,6 +8,7 @@ import { ConfirmDelete } from '../ui/Confirm';
 import { adjustWindow, windowGray, xrayValues } from '../view/gray';
 import { fmtDate, size } from './Patients';
 import { CtViewer, type CtTab } from './Ct';
+import { mark, markDone } from '../app/trace';
 
 export function ViewerScreen(props: { patient: PatientMeta; shot: ShotMeta; onBack: () => void; onDelete: () => Promise<void> }) {
   const s = props.shot;
@@ -20,6 +21,14 @@ export function ViewerScreen(props: { patient: PatientMeta; shot: ShotMeta; onBa
     loadShot(s.id).then((d) => live && setData(d ?? 'missing'), () => live && setData('missing'));
     return () => { live = false; };
   }, [s.id]);
+  // показ КТ, 3D и панорама тоже тяжёлые: отмечаем шаг, через 3 секунды без вылета — «готово»
+  useEffect(() => {
+    if (!data || data === 'missing' || data.kind !== 'ct') return;
+    const v = data.volume;
+    mark(tab === 'slices' ? 'show' : tab, `${v.nx}×${v.ny}×${v.nz}`);
+    const t = setTimeout(markDone, 3000);
+    return () => { clearTimeout(t); markDone(); };
+  }, [data, tab]);
   const ct = s.kind === 'ct';
   return (
     <div class={'screen' + (ct ? ' with-tabs' : '')}>
@@ -28,7 +37,7 @@ export function ViewerScreen(props: { patient: PatientMeta; shot: ShotMeta; onBa
         <div class="who"><b>{props.patient.name}</b><span>{KIND_TEXT[s.kind]} · {fmtDate(s.studyDate)}</span></div>
       </div>
       {data === null && <div class="view loading">Открываю снимок…</div>}
-      {data === 'missing' && <div class="warnbox">Снимок не найден на телефоне. Откройте архив ещё раз.</div>}
+      {data === 'missing' && <div class="warnbox">Снимок уже закрыт. Откройте архив ещё раз.</div>}
       {data && data !== 'missing' && (data.kind === 'ct' ? <CtViewer vol={data.volume} tab={tab} /> : <Xray image={data.image} kind={s.kind} />)}
       <button class="btn del" onClick={() => setAsk(true)}>Удалить снимок</button>
       {ask && (

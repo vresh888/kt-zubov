@@ -4,10 +4,11 @@ import { buildVolume, type Volume } from '../dicom/volume';
 import { autoWindow, axial, windowGray, xrayValues } from '../view/gray';
 
 /**
- * Снимки на телефоне (IndexedDB, база «kt-zuby»):
- * - в «meta» под ключом «catalog» — список пациентов и их снимков с маленькими картинками (открывается сразу);
- * - в «shots» под id снимка — сам снимок: КТ уже собранным объёмом, рентген — как прочитан из файла.
- * Так список не тянет за собой сотни мегабайт, а КТ открывается без повторной распаковки архива.
+ * Открытые снимки — только в памяти, до закрытия приложения (решение владельца 29.12.2026).
+ * Раньше КТ сохранялось в IndexedDB, но на iPhone приложение с настоящим КТ (сотни МБ) перезапускалось:
+ * запись большого объёма копирует его ещё раз. Старая база «kt-zuby» стирается при запуске (`clearOldStorage`),
+ * чтобы не занимала место на телефоне.
+ * Внутри: список пациентов с маленькими картинками и отдельно сами снимки по id.
  */
 
 export interface Thumb { w: number; h: number; gray: Uint8Array }
@@ -17,7 +18,7 @@ export interface ShotMeta {
   kind: ShotKind;
   studyDate: string;
   slices: number; // слоёв в КТ, у рентгена 1
-  bytes: number; // сколько места занимает
+  bytes: number; // сколько памяти занимает
   thumb: Thumb;
 }
 
@@ -30,53 +31,41 @@ export interface PatientMeta {
 
 export type ShotData = { kind: 'ct'; volume: Volume } | { kind: 'xray'; image: DicomImage };
 
-const DB = 'kt-zuby', META = 'meta', SHOTS = 'shots';
+let catalog: PatientMeta[] = [];
+const shots = new Map<string, ShotData>();
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => {
-      r.result.createObjectStore(META);
-      r.result.createObjectStore(SHOTS);
-    };
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
+/** Для тестов: как будто приложение закрыли и открыли. */
+export function _resetDb() { catalog = []; shots.clear(); }
+
+/** Стирает снимки, которые прежняя версия сохраняла на телефоне. */
+export function clearOldStorage(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === 'undefined') return resolve();
+    const r = indexedDB.deleteDatabase('kt-zuby');
+    r.onsuccess = r.onerror = r.onblocked = () => resolve();
   });
 }
 
-let dbp: Promise<IDBDatabase> | null = null;
-const db = () => (dbp ??= openDb());
-/** Для тестов: забыть открытую базу. */
-export function _resetDb() { dbp?.then((d) => d.close()); dbp = null; }
-
-const req = <T,>(r: IDBRequest<T>) => new Promise<T>((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-const done = (t: IDBTransaction) => new Promise<void>((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error ?? new Error('abort')); });
-
 export async function loadCatalog(): Promise<PatientMeta[]> {
-  const t = (await db()).transaction(META);
-  return ((await req(t.objectStore(META).get('catalog'))) as PatientMeta[] | undefined) ?? [];
+  return catalog;
 }
 
 export async function loadShot(id: string): Promise<ShotData | undefined> {
-  const t = (await db()).transaction(SHOTS);
-  return (await req(t.objectStore(SHOTS).get(id))) as ShotData | undefined;
+  return shots.get(id);
 }
 
-/** Записывает снимок и обновлённый список одной операцией: или оба, или ничего. */
-async function write(catalog: PatientMeta[], put?: [string, ShotData], del: string[] = []) {
-  const t = (await db()).transaction([META, SHOTS], 'readwrite');
-  if (put) t.objectStore(SHOTS).put(put[1], put[0]);
-  for (const id of del) t.objectStore(SHOTS).delete(id);
-  t.objectStore(META).put(catalog, 'catalog');
-  await done(t);
+function write(cat: PatientMeta[], put?: [string, ShotData], del: string[] = []) {
+  if (put) shots.set(put[0], put[1]);
+  for (const id of del) shots.delete(id);
+  catalog = cat;
 }
 
 export const shotId = (patientKey: string, s: Series) => patientKey + '#' + s.uid;
 
-/** Готовит снимок к хранению: КТ собирается в объём, у рентгена берётся сам файл. */
+/** Готовит снимок: КТ собирается в объём (слои при этом отпускаются), у рентгена берётся сам файл. */
 export function prepareShot(s: Series): { data: ShotData; slices: number; bytes: number; thumb: Thumb } {
   if (s.kind === 'ct') {
-    const volume = buildVolume(s);
+    const volume = buildVolume(s, undefined, { consume: true });
     return { data: { kind: 'ct', volume }, slices: volume.nz, bytes: volume.data.byteLength, thumb: ctThumb(volume) };
   }
   const image = s.images[0]!;
@@ -95,7 +84,7 @@ export function addToCatalog(cat: PatientMeta[], p: Pick<PatientMeta, 'key' | 'n
 const order = (k: ShotKind) => ['ct', 'opg', 'pa', 'xray'].indexOf(k);
 
 /**
- * Сохраняет открытые снимки по одному (так на телефоне в памяти не копятся все объёмы сразу).
+ * Готовит открытые снимки по одному (так в памяти не копятся слои всех снимков сразу).
  * onShot сообщает обновлённый список после каждого снимка.
  */
 export async function saveOpened(patients: Patient[], onShot?: (cat: PatientMeta[], done: number, total: number) => void): Promise<PatientMeta[]> {
@@ -105,10 +94,12 @@ export async function saveOpened(patients: Patient[], onShot?: (cat: PatientMeta
   for (const p of patients)
     for (const s of p.series) {
       const id = shotId(p.key, s);
+      const old = shots.get(id);
+      if (old) shots.delete(id); // тот же снимок открыт повторно — старую копию отпускаем до сборки новой
       const { data, slices, bytes, thumb } = prepareShot(s);
-      s.images = []; // слои больше не нужны: объём собран, отпускаем память до записи
+      s.images = []; // слои больше не нужны
       cat = addToCatalog(cat, p, { id, kind: s.kind, studyDate: s.studyDate, slices, bytes, thumb });
-      await write(cat, [id, data]);
+      write(cat, [id, data]);
       onShot?.(cat, ++k, total);
       await new Promise((r) => setTimeout(r, 0)); // дать экрану обновиться
     }
@@ -117,7 +108,7 @@ export async function saveOpened(patients: Patient[], onShot?: (cat: PatientMeta
 
 export async function deleteShot(id: string): Promise<PatientMeta[]> {
   const cat = (await loadCatalog()).map((p) => ({ ...p, shots: p.shots.filter((s) => s.id !== id) })).filter((p) => p.shots.length > 0);
-  await write(cat, undefined, [id]);
+  write(cat, undefined, [id]);
   return cat;
 }
 
@@ -125,17 +116,8 @@ export async function deletePatient(key: string): Promise<PatientMeta[]> {
   const all = await loadCatalog();
   const ids = all.find((p) => p.key === key)?.shots.map((s) => s.id) ?? [];
   const cat = all.filter((p) => p.key !== key);
-  await write(cat, undefined, ids);
+  write(cat, undefined, ids);
   return cat;
-}
-
-/** Просит браузер не стирать снимки самому, когда мало места; и сколько занято / доступно. */
-export async function storageInfo(): Promise<{ used: number; quota: number; persisted: boolean } | null> {
-  const st = (globalThis.navigator as Navigator | undefined)?.storage;
-  if (!st?.estimate) return null;
-  const persisted = (await st.persisted?.()) || (await st.persist?.().catch(() => false)) || false;
-  const e = await st.estimate();
-  return { used: e.usage ?? 0, quota: e.quota ?? 0, persisted };
 }
 
 // ——— маленькие картинки для списка ———

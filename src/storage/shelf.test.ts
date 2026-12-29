@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Patient, Series } from '../dicom/group';
 import type { DicomImage } from '../dicom/types';
-import { _resetDb, deletePatient, deleteShot, loadCatalog, loadShot, saveOpened } from './shelf';
+import { _resetDb, clearOldStorage, deletePatient, deleteShot, loadCatalog, loadShot, saveOpened } from './shelf';
 
 const img = (o: Partial<DicomImage>): DicomImage => ({
   fileName: 'f', patientId: 'P', patientName: 'X', birthDate: '', studyDate: '', seriesUid: 's', modality: 'CT',
@@ -16,17 +16,16 @@ const ct = (uid: string, date: string): Series => ({
 const pa = (uid: string, date: string): Series => ({ uid, kind: 'pa', modality: 'IO', studyDate: date, images: [img({ modality: 'IO', pixels: new Uint16Array(64).fill(500) })] });
 const patient = (key: string, name: string, series: Series[]): Patient => ({ key, name, birthDate: '19800101', series });
 
-beforeEach(async () => {
-  _resetDb();
-  await new Promise<void>((r) => { const d = indexedDB.deleteDatabase('kt-zuby'); d.onsuccess = d.onerror = d.onblocked = () => r(); });
-});
+beforeEach(() => _resetDb());
 
-describe('снимки на телефоне', () => {
-  it('сохраняет пациентов и снимки; после перезапуска список и снимки на месте', async () => {
+describe('открытые снимки (в памяти, до закрытия приложения)', () => {
+  it('раскладывает пациентов и снимки; слои КТ отпускаются; после перезапуска пусто, старая база стёрта', async () => {
     const steps: number[] = [];
-    await saveOpened([patient('id:1', 'Морозова Анна', [ct('c1', '20261201'), pa('p1', '20261210')])], (_, k) => steps.push(k));
+    const c1 = ct('c1', '20261201');
+    const layers = c1.images.slice();
+    await saveOpened([patient('id:1', 'Морозова Анна', [c1, pa('p1', '20261210')])], (_, k) => steps.push(k));
     expect(steps).toEqual([1, 2]);
-    _resetDb(); // как будто приложение закрыли и открыли
+    expect(layers.every((l) => l.pixels.length === 0)).toBe(true); // пиксели слоёв отпущены
     const cat = await loadCatalog();
     expect(cat).toHaveLength(1);
     expect(cat[0]!.shots.map((s) => s.kind)).toEqual(['pa', 'ct']); // новые сверху
@@ -41,6 +40,15 @@ describe('снимки на телефоне', () => {
     }
     const x = await loadShot(cat[0]!.shots[0]!.id);
     expect(x?.kind === 'xray' && x.image.pixels[0]).toBe(500);
+
+    // база прежней версии стирается
+    await new Promise<void>((r) => { const o = indexedDB.open('kt-zuby', 1); o.onsuccess = () => { o.result.close(); r(); }; });
+    await clearOldStorage();
+    expect((await indexedDB.databases()).map((d) => d.name)).not.toContain('kt-zuby');
+
+    _resetDb(); // как будто приложение закрыли и открыли
+    expect(await loadCatalog()).toEqual([]);
+    expect(await loadShot(c.id)).toBeUndefined();
   });
 
   it('тот же архив второй раз — снимки не двоятся; новый снимок того же пациента — в ту же папку', async () => {

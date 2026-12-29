@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { KIND_TEXT } from '../dicom/group';
 import type { Busy, LastOpen } from '../app/App';
-import { storageInfo, thumbRgba, type PatientMeta, type ShotMeta } from '../storage/shelf';
+import { thumbRgba, type PatientMeta, type ShotMeta } from '../storage/shelf';
+import { APP_VERSION } from '../app/trace';
 import { GrayCanvas } from '../ui/GrayCanvas';
 import { ConfirmDelete } from '../ui/Confirm';
 
@@ -27,13 +28,11 @@ export function Thumb({ s }: { s: ShotMeta }) {
   return <div class="thumb"><GrayCanvas w={s.thumb.w} h={s.thumb.h} rgba={rgba} class="fit" /></div>;
 }
 
-function Storage({ n }: { n: number }) {
-  const [info, setInfo] = useState<Awaited<ReturnType<typeof storageInfo>>>(null);
-  useEffect(() => { storageInfo().then(setInfo, () => {}); }, [n]);
+function Storage() {
   return (
     <div class="foot">
-      Снимки хранятся только на этом телефоне
-      {info && info.used > 0 && <><br />Занято {size(info.used)}{info.quota ? ` из ${size(info.quota)} доступных` : ''}</>}
+      Снимки никуда не отправляются и не сохраняются: после закрытия приложения их нужно открыть заново
+      <br />Версия {APP_VERSION}
     </div>
   );
 }
@@ -54,7 +53,6 @@ export function PatientsScreen(props: {
     if (files.length) props.onOpen(files);
   };
   const { busy, last } = props;
-  const shots = props.patients.reduce((n, p) => n + p.shots.length, 0);
   return (
     <div class="screen">
       <div class="bar"><h2>Пациенты</h2></div>
@@ -74,9 +72,9 @@ export function PatientsScreen(props: {
       )}
       {busy?.phase === 'save' && (
         <div class="prog">
-          <b>Сохраняю на телефон…</b>
+          <b>Собираю снимки…</b>
           <div class="track"><div class="fill" style={{ width: `${Math.round((100 * busy.done) / Math.max(1, busy.total))}%` }} /></div>
-          <span>Снимков сохранено: {busy.done} из {busy.total} · не закрывайте приложение</span>
+          <span>Готово снимков: {busy.done} из {busy.total} · не закрывайте приложение</span>
         </div>
       )}
       {props.error && !busy && <div class="warnbox">{props.error}</div>}
@@ -94,8 +92,8 @@ export function PatientsScreen(props: {
           <div class="arr">›</div>
         </button>
       ))}
-      {props.patients.length === 0 && !busy && <div class="empty">Здесь появятся пациенты, когда вы откроете их снимки. Открытые снимки остаются на телефоне — второй раз архив не нужен.</div>}
-      <Storage n={shots} />
+      {props.patients.length === 0 && !busy && <div class="empty">Здесь появятся пациенты, когда вы откроете их снимки.</div>}
+      <Storage />
     </div>
   );
 }
@@ -128,7 +126,7 @@ export function FolderScreen(props: { patient: PatientMeta; onBack: () => void; 
       <button class="btn del" onClick={() => setAsk(true)}>Удалить пациента</button>
       {ask && (
         <ConfirmDelete title={`Удалить пациента ${shortName(p.name)}?`} onYes={props.onDelete} onNo={() => setAsk(false)}>
-          С телефона удалятся все снимки пациента: {summary(p)}, {size(bytes)}. Вернуть их можно, только открыв архив заново.
+          Закроются все снимки пациента: {summary(p)}, {size(bytes)}. Вернуть их можно, только открыв архив заново.
         </ConfirmDelete>
       )}
     </div>
